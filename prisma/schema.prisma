@@ -1,0 +1,155 @@
+// Email AI Classification System (Demo) - lean SQLite schema.
+// JSON-shaped fields are stored as String columns (SQLite has no native JSON)
+// and (de)serialized in the data-access layer.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Inbox {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  host      String
+  port      Int
+  username  String
+  password  String
+  tls       Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  templates EmailTemplate[]
+  syncJobs  SyncJob[]
+  tickets   Ticket[]
+}
+
+model EmailTemplate {
+  id                String   @id @default(cuid())
+  inboxId           String
+  name              String
+  // JSON: array of strings e.g. ["Re: Your Debt", "Notice"]
+  subjectLines      String
+  // Keyword to extract account ID, e.g. "Account Number:"
+  accountIdKeyword  String
+  // JSON: array of strings e.g. ["balance", "dispute"]
+  secondaryKeywords String   @default("[]")
+  createdAt         DateTime @default(now())
+
+  inbox   Inbox    @relation(fields: [inboxId], references: [id], onDelete: Cascade)
+  tickets Ticket[]
+}
+
+model Classification {
+  id                  String   @id @default(cuid())
+  name                String   @unique
+  color               String   @default("blue")
+  overallThreshold    Float    @default(30)
+  autoFire            Boolean  @default(false)
+  confidenceThreshold Float    @default(0.8)
+  actionId            String?
+  createdAt           DateTime @default(now())
+
+  action   ApiAction? @relation(fields: [actionId], references: [id], onDelete: SetNull)
+  keywords Keyword[]
+  tickets  Ticket[]
+}
+
+model Keyword {
+  id               String @id @default(cuid())
+  classificationId String
+  word             String
+  weight           Float  @default(10)
+
+  classification Classification @relation(fields: [classificationId], references: [id], onDelete: Cascade)
+}
+
+model ApiAction {
+  id            String   @id @default(cuid())
+  name          String   @unique
+  method        String   @default("POST")
+  url           String
+  // JSON: Record<string,string>
+  headers       String   @default("{}")
+  bodyTemplate  String   @default("{}")
+  // JSON: array of { key, source, value } mappings (documentation/helper)
+  paramMappings String   @default("[]")
+  createdAt     DateTime @default(now())
+
+  classifications Classification[]
+  actionLogs      ActionLog[]
+}
+
+model SyncJob {
+  id             String    @id @default(cuid())
+  inboxId        String
+  status         String    @default("queued") // queued | processing | completed | canceled | error
+  totalEmails    Int       @default(0)
+  processedEmails Int      @default(0)
+  matchedEmails  Int       @default(0)
+  errorCount     Int       @default(0)
+  errorMessage   String?
+  createdAt      DateTime  @default(now())
+  startedAt      DateTime?
+  finishedAt     DateTime?
+
+  inbox   Inbox    @relation(fields: [inboxId], references: [id], onDelete: Cascade)
+  tickets Ticket[]
+}
+
+model Ticket {
+  id               String   @id @default(cuid())
+  syncJobId        String
+  inboxId          String
+  templateId       String?
+  accountId        String
+  emailSubject     String
+  emailBody        String
+  senderAddress    String
+  receivedAt       DateTime @default(now())
+  classificationId String?
+  engine           String   @default("keyword") // keyword | ai | none
+  score            Float    @default(0)
+  confidence       Float    @default(0)
+  status           String   @default("New") // New | In Review | Action Pending | Done
+  assignedTo       String?
+  flagged          Boolean  @default(false)
+  escalatedTo      String?  // Compliance | Operations | null
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  syncJob        SyncJob         @relation(fields: [syncJobId], references: [id], onDelete: Cascade)
+  inbox          Inbox           @relation(fields: [inboxId], references: [id], onDelete: Cascade)
+  template       EmailTemplate?  @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  classification Classification? @relation(fields: [classificationId], references: [id], onDelete: SetNull)
+  remarks        Remark[]
+  actionLogs     ActionLog[]
+}
+
+model Remark {
+  id        String   @id @default(cuid())
+  ticketId  String
+  userName  String
+  text      String
+  createdAt DateTime @default(now())
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+}
+
+model ActionLog {
+  id             String   @id @default(cuid())
+  ticketId       String
+  apiActionId    String?
+  // JSON request payload
+  requestPayload String   @default("{}")
+  responseStatus Int      @default(0)
+  responseBody   String   @default("")
+  success        Boolean  @default(false)
+  trigger        String   @default("auto") // auto | manual
+  attemptedAt    DateTime @default(now())
+
+  ticket    Ticket     @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  apiAction ApiAction? @relation(fields: [apiActionId], references: [id], onDelete: SetNull)
+}
